@@ -6,6 +6,7 @@
 set -e
 D=/home/root/rmshell
 cd $D
+device=$(sh device.sh "${RM_DEVICE:-auto}")
 chmod +x rmshell rmreturn
 UNITS="rmshell.service rmshell-boot.service rmshell-fallback.service rmreturn.service rm-cpu-perf.service rmp2000.service"
 
@@ -31,6 +32,9 @@ mkdir -p /tmp/rmroot && mount --bind / /tmp/rmroot
 install_to /tmp/rmroot/etc
 sync; umount /tmp/rmroot; mount -o remount,ro / 2>/dev/null || echo "note: / stays writable until the next reboot"
 
+profile=$(mktemp ./device.env.XXXXXX)
+printf 'RMSHELL_DEVICE=%s\n' "$device" > "$profile"
+mv "$profile" device.env
 systemctl daemon-reload
 systemctl restart rmreturn.service rmp2000.service
 [ -e $D/cpu-fast.unset ] || { [ -e $D/cpu-fast ] || touch $D/cpu-fast; }   # full speed by default

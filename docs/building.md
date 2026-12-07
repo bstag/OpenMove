@@ -29,6 +29,10 @@ rmdoom/build.sh             # Doom -> rmdoom/rmdoom (static)
 scripts/deploy.sh           # copy to the tablet
 ```
 
+Both Paper Pro models use the same build scripts. Copy the Qt libraries from the tablet
+you are building for. Select its profile at deploy time with `scripts/deploy.sh --device paper-pro`
+or `scripts/deploy.sh --device paper-pro-move`, or let the script detect the model.
+
 The headers come from Ubuntu's Qt 6.4 while the libraries are the tablet's 6.10. That works
 because the launcher only uses stable API and links with `--allow-shlib-undefined`, and the
 binary's interpreter and rpath are patched to the tablet's.
@@ -50,6 +54,9 @@ don't run in this mode because the real launcher owns the display):
 ```sh
 RMSHELL_PAGE=app:ChessGame QT_QPA_PLATFORM=offscreen timeout 6 /home/root/rmshell/rmshell 2>&1 | grep -E '\.qml|\.js'
 ```
+
+Set `RMSHELL_DEVICE=paper-pro` for a direct launch using the full-size profile. The service
+reads this setting from `/home/root/rmshell/device.env`, which deployment writes.
 
 Screenshot of what the screen shows: `kill -USR1 $(systemctl show -p MainPID --value rmshell)`,
 then read `/tmp/rmshell.png`.

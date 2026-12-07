@@ -103,8 +103,9 @@ void DoomView::render(const uint32_t *px, int w, int h) {
         }
     }
     QImage *target = epTarget();
+    if (!target) { update(); return; }
     EPFramebuffer *fb = EPFramebuffer::instance();
-    if (!target || !fb) { update(); return; }
+    if (!fb) { update(); return; }
     const QPoint o = mapToScene(QPointF(0, 0)).toPoint();
     { QPainter p(target); p.drawImage(o, m_frame); }
     fb->swapBuffers(QRect(o, m_frame.size()), m_mode == 2 ? EPContent : EPAnimation, {});

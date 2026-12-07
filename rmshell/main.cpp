@@ -1,6 +1,6 @@
 #include <algorithm>
 #include <ctime>
-// rmshell — a small launcher for reMarkable OS (Paper Pro Move).
+// rmshell — a small launcher for reMarkable OS.
 //
 // Runs on the stock e-ink engine through the vendor epaper QPA/scenegraph (the
 // same stack xochitl uses), so QML renders with the proper waveforms and touch
@@ -288,8 +288,15 @@ int main(int argc, char **argv) {
     QObject::connect(view.engine(), &QQmlEngine::quit, &app, &QGuiApplication::quit);
     const QString qml = qEnvironmentVariableIsEmpty("RMSHELL_QML") ? QString(HOME) + "/qml/Main.qml"
                                                                   : QString::fromLocal8Bit(qgetenv("RMSHELL_QML"));
-    view.setSource(QUrl::fromLocalFile(qml));
-    if (view.status() == QQuickView::Error) {
+    const bool paperPro = isPaperPro();
+    const QUrl launcherUrl = QUrl::fromLocalFile(qml);
+    if (paperPro) {
+        view.rootContext()->setContextProperty("launcherUrl", launcherUrl);
+        view.setSource(QUrl::fromLocalFile(QFileInfo(qml).dir().filePath("PaperPro.qml")));
+    } else {
+        view.setSource(launcherUrl);
+    }
+    if (!view.rootObject() || (paperPro && !view.rootObject()->property("launcherReady").toBool())) {
         for (const auto &e : view.errors()) fprintf(stderr, "[rmshell] %s\n", qPrintable(e.toString()));
         return 1;                       // rmshell.service → OnFailure → xochitl
     }
@@ -302,7 +309,8 @@ int main(int argc, char **argv) {
         QObject::connect(n, &QSocketNotifier::activated, [&]() {
             char c; while (::read(g_sigpipe[0], &c, 1) == 1) {}
             QImage *t = epTarget();
-            bool ok = t && !t->isNull() && t->copy(0, 0, 954, 1696).save("/tmp/rmshell.png");
+            const QImage screenshot = t && !t->isNull() ? t->copy(0, 0, 954, 1696) : view.grabWindow();
+            bool ok = screenshot.save("/tmp/rmshell.png");
             fprintf(stderr, "[rmshell] screenshot %s\n", ok ? "/tmp/rmshell.png" : "failed");
         });
     }

@@ -10,4 +10,5 @@ ConditionPathExists=/home/root/rmshell/rmshell
 [Service]
 # TZ comes from env (written by the Settings app from config.json)
 EnvironmentFile=-/home/root/rmshell/env
+EnvironmentFile=-/home/root/rmshell/device.env
 ExecStart=/home/root/rmshell/rmshell

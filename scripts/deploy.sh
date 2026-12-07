@@ -1,19 +1,44 @@
 #!/bin/sh
 # Copy OpenMove to the tablet and (re)install the services.
-#   scripts/deploy.sh             launcher (binary, QML, units) + news
-#   scripts/deploy.sh --default   ...and make the launcher the startup screen
-#   scripts/deploy.sh qml         only the QML (fast, for app changes)
 . "$(dirname "$0")/common.sh"
 set -e
+usage() {
+  echo 'Usage: scripts/deploy.sh [--device auto|paper-pro|paper-pro-move] [--default | qml]'
+}
+
+device=auto
+startup=
+mode=full
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --device)
+      [ "$#" -ge 2 ] || { usage >&2; exit 2; }
+      device=$2
+      case "$device" in auto|paper-pro|paper-pro-move) ;; *) usage >&2; exit 2 ;; esac
+      shift ;;
+    --default) startup=--default ;;
+    qml) mode=qml ;;
+    -h|--help) usage; exit 0 ;;
+    *) usage >&2; exit 2 ;;
+  esac
+  shift
+done
+[ "$mode" = full ] || [ -z "$startup" ] || { usage >&2; exit 2; }
 cd "$REPO"
-if [ "$1" = qml ]; then
+if [ "$mode" = full ] && [ ! -x rmshell/rmshell ]; then
+  echo 'build first: rmshell/build.sh' >&2
+  exit 1
+fi
+device=$(rm_ssh sh -s -- "$device" < rmshell/device.sh)
+case "$device" in paper-pro|paper-pro-move) ;; *) echo 'Unexpected tablet profile' >&2; exit 1 ;; esac
+echo "Device: $device"
+if [ "$mode" = qml ]; then
   tar czf - -C rmshell qml | rm_ssh 'mkdir -p /home/root/rmshell && tar xzf - -C /home/root/rmshell && systemctl restart rmshell 2>/dev/null; echo "QML updated"'
   exit 0
 fi
-[ -x rmshell/rmshell ] || { echo "build first: rmshell/build.sh"; exit 1; }
 echo "launcher -> $RM_HOST:/home/root/rmshell"
 rm_ssh 'mkdir -p /home/root/rmshell /home/root/rmnews'
-tar czf - -C rmshell qml units install.sh uninstall.sh rmreturn ai.conf | rm_ssh 'tar xzf - -C /home/root/rmshell'
+tar czf - -C rmshell qml units device.sh install.sh uninstall.sh rmreturn ai.conf | rm_ssh 'tar xzf - -C /home/root/rmshell'
 # the running binary is busy: copy next to it and rename
 rm_ssh 'cat > /home/root/rmshell/rmshell.new && chmod +x /home/root/rmshell/rmshell.new && mv /home/root/rmshell/rmshell.new /home/root/rmshell/rmshell' < rmshell/rmshell
 [ -f rmshell/config.json ] && rm_ssh 'cat > /home/root/rmshell/config.json' < rmshell/config.json
@@ -27,7 +52,7 @@ if ! rm_ssh '[ -s /home/root/rmshell/fonts/DejaVuSans.ttf ]'; then
   rm_ssh 'cat > /home/root/rmshell/fonts/DejaVu-LICENSE' < "$T/dejavu-fonts-ttf-2.37/LICENSE"
   rm -rf "$T"
 fi
-rm_ssh "cd /home/root/rmshell && sh install.sh $1"
+rm_ssh "cd /home/root/rmshell && RM_DEVICE=$device sh install.sh $startup"
 if [ -x rmnews/rmnews ]; then
   echo "news -> $RM_HOST:/home/root/rmnews"
   tar czf - -C rmnews rmnews units install.sh uninstall.sh feeds | rm_ssh 'tar xzf - -C /home/root/rmnews'

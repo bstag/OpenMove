@@ -1,5 +1,4 @@
 #include "ink.h"
-#include "pen.h"
 #include "epfb.h"
 #include <QPainter>
 #include <QDir>
@@ -8,14 +7,11 @@
 #include <QJsonObject>
 #include <QDateTime>
 #include <QQuickWindow>
-#include <fcntl.h>
 #include <unistd.h>
 #include <cstdio>
 #include <linux/input.h>
-#include <sys/ioctl.h>
 
 static const QString NOTES = "/home/root/rmshell/notes";
-static const QString PENCONF = "/home/root/rmshell/pen.conf";
 static const int UNDO_LEVELS = 12;
 static const int FLUSH_MS = 6;              // coalesce pen samples into one engine update
 
@@ -31,7 +27,6 @@ static void writeMeta(const QString &id, const QJsonObject &o) {
         ::rename(QFile::encodeName(f.fileName()).constData(), QFile::encodeName(noteDir(id) + "/meta.json").constData());
     }
 }
-static bool testBit(const unsigned long *a, int b) { return (a[b / (8 * sizeof(long))] >> (b % (8 * sizeof(long)))) & 1; }
 
 InkCanvas::InkCanvas(QQuickItem *parent) : QQuickPaintedItem(parent) {
     setOpaquePainting(true);
@@ -39,7 +34,6 @@ InkCanvas::InkCanvas(QQuickItem *parent) : QQuickPaintedItem(parent) {
     m_flushTimer.setSingleShot(true);
     connect(&m_flushTimer, &QTimer::timeout, this, &InkCanvas::flush);
     m_sinceFlush.start();
-    loadCalibration();
 }
 
 InkCanvas::~InkCanvas() {
@@ -49,25 +43,10 @@ InkCanvas::~InkCanvas() {
 QImage *InkCanvas::engineTarget() const { return epTarget(); }
 
 // ── calibration ─────────────────────────────────────────────────────────────
-void InkCanvas::loadCalibration() {
-    QFile f(PENCONF);
-    if (!f.open(QIODevice::ReadOnly)) { m_calStep = 0; return; }       // never calibrated
-    const QStringList v = QString::fromUtf8(f.readAll()).simplified().split(' ');
-    if (v.size() < 6) { m_calStep = 0; return; }
-    m_axisX = v[0].toInt(); m_axisY = v[1].toInt();
-    m_ax = v[2].toDouble(); m_bx = v[3].toDouble(); m_ay = v[4].toDouble(); m_by = v[5].toDouble();
-    m_calStep = -1;
-}
-
 void InkCanvas::startCalibration() { m_calStep = 0; emit calibrationChanged(); }
 
 QPointF InkCanvas::calibrationTarget(int step) const {
     return step == 0 ? QPointF(90, 90) : QPointF(width() - 90, height() - 90);
-}
-
-QPointF InkCanvas::toScene(int rx, int ry) const {
-    const int raw[2] = {rx, ry};
-    return QPointF(m_ax * raw[m_axisX] + m_bx, m_ay * raw[m_axisY] + m_by);
 }
 
 // ── opening a note ──────────────────────────────────────────────────────────
@@ -81,21 +60,15 @@ void InkCanvas::open(const QString &id) {
     loadPage();
     emit pageChanged();
 
-    // the marker: the input device that has a pen tool and pressure
-    for (const QString &e : QDir("/dev/input").entryList({"event*"}, QDir::System)) {
-        int fd = ::open(QFile::encodeName("/dev/input/" + e).constData(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
-        if (fd < 0) continue;
-        unsigned long keys[KEY_MAX / (8 * sizeof(long)) + 1] = {}, abs[ABS_MAX / (8 * sizeof(long)) + 1] = {};
-        ioctl(fd, EVIOCGBIT(EV_KEY, sizeof keys), keys);
-        ioctl(fd, EVIOCGBIT(EV_ABS, sizeof abs), abs);
-        if (testBit(keys, BTN_TOOL_PEN) && testBit(abs, ABS_PRESSURE)) { m_fd = fd; break; }
-        ::close(fd);
-    }
+    m_fd = openMarker();
     if (m_fd < 0) { fprintf(stderr, "[rmshell] notes: no pen device\n"); return; }
+    m_defaultMapping.setDeviceDefaults(m_fd, window() ? window()->size() : QSize());
+    m_mapping = m_defaultMapping;
+    m_calStep = m_mapping.load() ? -1 : 0;
     m_notifier = new QSocketNotifier(m_fd, QSocketNotifier::Read, this);
     g_inkItem = this;
     connect(m_notifier, &QSocketNotifier::activated, this, &InkCanvas::penEvents);
-    if (m_calStep >= 0) emit calibrationChanged();
+    emit calibrationChanged();
 }
 
 void InkCanvas::close() {
@@ -132,16 +105,12 @@ void InkCanvas::sample() {
             if (++m_calStep == 2) {
                 const QPointF t0 = mapToScene(calibrationTarget(0)), t1 = mapToScene(calibrationTarget(1));
                 const double dx = m_calRaw[1].x() - m_calRaw[0].x(), dy = m_calRaw[1].y() - m_calRaw[0].y();
-                const double ax = (t1.x() - t0.x()) / (dx ? dx : 1), ay = (t1.y() - t0.y()) / (dy ? dy : 1);
-                const double ex = 954.0 / 6760, ey = 1696.0 / 11960;
+                const double ax = dx ? (t1.x() - t0.x()) / dx : 0;
+                const double ay = dy ? (t1.y() - t0.y()) / dy : 0;
+                const double ex = m_defaultMapping.ax, ey = m_defaultMapping.ay;
                 if (qAbs(ax) > ex / 2 && qAbs(ax) < ex * 2 && qAbs(ay) > ey / 2 && qAbs(ay) < ey * 2) {
-                    m_axisX = 0; m_axisY = 1;
-                    m_ax = ax; m_bx = t0.x() - ax * m_calRaw[0].x();
-                    m_ay = ay; m_by = t0.y() - ay * m_calRaw[0].y();
-                    QFile f(PENCONF);
-                    if (f.open(QIODevice::WriteOnly))
-                        f.write(QString("%1 %2 %3 %4 %5 %6\n").arg(m_axisX).arg(m_axisY).arg(m_ax, 0, 'g', 10)
-                                    .arg(m_bx, 0, 'g', 10).arg(m_ay, 0, 'g', 10).arg(m_by, 0, 'g', 10).toUtf8());
+                    m_mapping = {0, 1, ax, t0.x() - ax * m_calRaw[0].x(), ay, t0.y() - ay * m_calRaw[0].y()};
+                    if (!m_mapping.save()) fprintf(stderr, "[rmshell] could not save marker calibration\n");
                     m_calStep = -1;
                 } else {
                     m_calStep = 0;                  // implausible taps: start over
@@ -153,7 +122,7 @@ void InkCanvas::sample() {
         return;
     }
 
-    const QPointF pt = mapFromScene(toScene(m_rx, m_ry));
+    const QPointF pt = mapFromScene(m_mapping.toScene(m_rx, m_ry));
     const double pressure = qBound(0.0, m_pressure / 4096.0, 1.0);
     if (down && !m_down) {
         if (!QRectF(0, 0, width(), height()).contains(pt)) return;    // started outside the page

@@ -105,12 +105,15 @@ the tablet, so sync your notebooks first.** Full guide: [docs/install.md](docs/i
 ```sh
 scripts/sysroot.sh                 # grab the tablet's Qt libraries (build setup: docs/building.md)
 rmshell/build.sh && rmnews/build.sh
-scripts/deploy.sh --default        # copy OpenMove over USB and make it the startup screen
+scripts/deploy.sh                  # detect the tablet model and install OpenMove
 scripts/news.sh world tech         # pick your news sources
 scripts/build-llama.sh && scripts/fetch-models.sh   # optional: the offline AI (~1.4 GB)
 scripts/build-stockfish.sh         # optional: Stockfish
 rmdoom/build.sh && scripts/fetch-freedoom.sh   # optional: Doom
 ```
+
+Select the full-size model explicitly with `scripts/deploy.sh --device paper-pro`.
+Add `--default` to make OpenMove the startup screen.
 
 Switching back and forth:
 
@@ -143,7 +146,7 @@ This is a hobby project. It works on my tablet (Paper Pro Move, OS 3.29.1) and I
 day, but:
 
 - Lots of the games were built quickly, and some will have bugs. Issues and PRs welcome.
-- Other reMarkable models won't work without changes (screen size, input devices).
+- The full-size Paper Pro profile still needs testing on the tablet.
 - You're messing with your tablet. It's all reversible, but it's on you.
 
 ## Credits

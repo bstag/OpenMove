@@ -1,5 +1,6 @@
 // Notes: a handwriting canvas with a direct low-latency pen path, plus the note store.
 #pragma once
+#include "pen.h"
 #include <QQuickPaintedItem>
 #include <QImage>
 #include <QSocketNotifier>
@@ -52,7 +53,6 @@ signals:
 private:
     void penEvents();
     void sample();                                  // one SYN_REPORT worth of pen state
-    QPointF toScene(int rx, int ry) const;
     void stroke(QPointF from, QPointF to, double pressure);
     void flush();
     void compose(QRect itemRect);                   // template + ink → engine target (eraser)
@@ -60,7 +60,6 @@ private:
     void savePage();
     void saveMeta();
     void drawTemplate(QPainter &p, QRect r) const;
-    void loadCalibration();
     QImage *engineTarget() const;
 
     QString m_tool = "pen", m_id, m_template;
@@ -80,8 +79,7 @@ private:
     QTimer m_flushTimer;
 
     // calibration: screen = a * raw[axis] + b, per screen axis
-    int m_axisX = 0, m_axisY = 1;
-    double m_ax = 954.0 / 6760, m_bx = 0, m_ay = 1696.0 / 11960, m_by = 0;
+    PenMapping m_mapping, m_defaultMapping;
     int m_calStep = -1;
     QPoint m_calRaw[2];
 };
